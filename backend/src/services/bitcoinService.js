@@ -1,4 +1,5 @@
 const dbService = require("./dbService");
+const { verifySpendPath } = require("./spendPath");
 const logger = require("../utils/logger");
 
 let SATOSHI_ADDRESSES = [];
@@ -23,30 +24,28 @@ function hopEdge(from, to, record) {
   };
 }
 
-async function buildConnectionPath(db, address, taintedInfo, maxDepth = 10000) {
-  if (!taintedInfo || !Number.isInteger(taintedInfo.d)) return [];
-
+// Legacy wallet pointers describe addresses, not immutable spend provenance.
+// A partial or inconsistent summary is less useful than an explicit gap.
+async function buildConnectionPath(db, address, record, maxDepth = 128, signal) {
+  if (!Number.isSafeInteger(record?.d) || record.d > maxDepth || !record.o) return [];
   const reversed = [];
   const visited = new Set([address]);
-  let currentAddress = address;
-  let current = taintedInfo;
-
-  while (current && Number.isInteger(current.d) && current.d > 0 && current.p) {
-    reversed.push(hopEdge(current.p, currentAddress, current));
-    if (visited.has(current.p) || reversed.length > maxDepth) {
-      throw new Error("Invalid taint parent chain");
-    }
+  let current = record;
+  while (current.d > 0) {
+    if (!current.p || !current.t || visited.has(current.p) || signal?.aborted) return [];
+    reversed.push(hopEdge(current.p, address, current));
     visited.add(current.p);
-    currentAddress = current.p;
+    address = current.p;
+    const expected = current.d - 1;
     try {
-      current = await db.get(`a:${currentAddress}`);
+      current = await db.get(`a:${address}`);
     } catch (error) {
-      if (error.code === "LEVEL_NOT_FOUND") break;
+      if (error.code === "LEVEL_NOT_FOUND") return [];
       throw error;
     }
+    if (current?.d !== expected || current.o !== record.o) return [];
   }
-
-  return reversed.reverse();
+  return address === record.o ? reversed.reverse() : [];
 }
 
 function publicWallet(address, record, extra = {}) {
@@ -64,7 +63,7 @@ function publicWallet(address, record, extra = {}) {
   };
 }
 
-async function checkAddressConnection(address) {
+async function checkAddressConnection(address, options = {}) {
   try {
     const db = await dbService.init();
 
@@ -81,15 +80,21 @@ async function checkAddressConnection(address) {
       };
     }
 
-    const taintedInfo = await Promise.race([
-      db.get(`a:${address}`).catch((error) => {
-        if (error.code === "LEVEL_NOT_FOUND") return null;
-        throw error;
-      }),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Database operation timeout")), 15000)
-      ),
-    ]);
+    let timeout;
+    let taintedInfo;
+    try {
+      taintedInfo = await Promise.race([
+        db.get(`a:${address}`).catch((error) => {
+          if (error.code === "LEVEL_NOT_FOUND") return null;
+          throw error;
+        }),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("Database operation timeout")), 15000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!taintedInfo) {
       return {
@@ -103,13 +108,18 @@ async function checkAddressConnection(address) {
       };
     }
 
-    const connectionPath = await buildConnectionPath(db, address, taintedInfo);
+    const indexed = taintedInfo.v !== undefined;
+    const connectionPath = indexed
+      ? await verifySpendPath(db, address, taintedInfo, options)
+      : await buildConnectionPath(db, address, taintedInfo, 128, options.signal);
+    const pathStatus = connectionPath.length ? (indexed ? "verified" : "summary") : "unavailable";
     return {
       isConnected: true,
       isSatoshiAddress: false,
       degree: taintedInfo.d,
       hops: taintedInfo.d,
       origin: taintedInfo.o || null,
+      pathStatus,
       connectionPath,
       transactions: connectionPath.map((edge) => ({
         hash: edge.txHash,

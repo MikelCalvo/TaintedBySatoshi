@@ -344,7 +344,7 @@ ${error.message}
     return this.call("getrawmempool");
   }
 
-  async call(method, params = [], client = this.client) {
+  async call(method, params = [], client = this.client, signal) {
     for (let attempt = 1; attempt <= this.config.maxRetries; attempt++) {
       try {
         const response = await client.post("/", {
@@ -352,7 +352,7 @@ ${error.message}
           id: `${Date.now()}-${attempt}`,
           method,
           params,
-        });
+        }, signal ? { signal } : undefined);
 
         if (response.data.error) {
           const error = new Error(`RPC Error: ${response.data.error.message}`);
@@ -363,7 +363,7 @@ ${error.message}
         return response.data.result;
       } catch (error) {
         const shouldRetry =
-          isTransientRpcError(error) && attempt < this.config.maxRetries;
+          !signal && isTransientRpcError(error) && attempt < this.config.maxRetries;
         if (!shouldRetry) {
           logger.error(`Bitcoin RPC error (${method}):`, error.message);
           throw error;

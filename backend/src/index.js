@@ -284,7 +284,7 @@ app.get("/api/check/:address", addressCheckLimiter, async (req, res) => {
       });
     }
 
-    const result = await checkAddressConnection(sanitizedAddress);
+    const result = await checkAddressConnection(sanitizedAddress, { signal: controller.signal });
 
     clearTimeout(timeoutId);
     res.json(result);

@@ -37,7 +37,7 @@ export async function getServerSideProps({ params }) {
 
 const getDegreeDescription = (degree) => {
   if (degree === 0) return "This is Satoshi's wallet";
-  if (degree === 1) return "1 hop away - received directly from Satoshi";
+  if (degree === 1) return "1 hop from a tracked address";
   if (degree === 2) return "2 hops away from Satoshi";
   return `${degree} hops away from Satoshi`;
 };
@@ -180,7 +180,7 @@ export default function AddressPage({ address, initialLoad }) {
             <Typography variant="h4" gutterBottom>
               Address Details
             </Typography>
-            <Typography variant="body1" sx={{ fontFamily: "monospace" }}>
+            <Typography variant="body1" sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>
               {address}
             </Typography>
           </Box>
@@ -225,7 +225,7 @@ export default function AddressPage({ address, initialLoad }) {
           )}
 
           {data && (
-            <Paper sx={{ p: 4 }}>
+            <Paper sx={{ p: { xs: 2, sm: 4 }, minWidth: 0 }}>
               <Stack spacing={4}>
                 {data.isSatoshiAddress ? (
                   <>
@@ -310,40 +310,58 @@ export default function AddressPage({ address, initialLoad }) {
 
                     {data.isConnected ? (
                       <>
+                        {data.pathStatus === "unavailable" && (
+                          <Alert severity="info">
+                            <AlertTitle>Path unavailable</AlertTitle>
+                            The index records the hop count, but a complete route could not be verified.
+                          </Alert>
+                        )}
                         {Array.isArray(data.connectionPath) &&
                           data.connectionPath.length > 0 && (
                             <>
                               <Divider />
                               <Box>
                                 <Typography variant="h6" gutterBottom>
-                                  Shortest hop path
+                                  {data.pathStatus === "verified" ? "Verified spend path" : "Address summary"}
                                 </Typography>
-                                <Table size="small">
-                                  <TableHead>
-                                    <TableRow>
-                                      <TableCell>Hop</TableCell>
-                                      <TableCell>From</TableCell>
-                                      <TableCell>To</TableCell>
-                                      <TableCell>Transaction</TableCell>
-                                    </TableRow>
-                                  </TableHead>
-                                  <TableBody>
-                                    {data.connectionPath.map((edge) => (
-                                      <TableRow key={`${edge.txHash}-${edge.to}`}>
-                                        <TableCell>{edge.hops}</TableCell>
-                                        <TableCell sx={{ fontFamily: "monospace" }}>
-                                          {edge.from}
-                                        </TableCell>
-                                        <TableCell sx={{ fontFamily: "monospace" }}>
-                                          {edge.to}
-                                        </TableCell>
-                                        <TableCell sx={{ fontFamily: "monospace" }}>
-                                          {edge.txHash}
-                                        </TableCell>
+                                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                                  {data.pathStatus === "verified"
+                                    ? "Each row spends the previous output. This shows a connection, not ownership or the movement of individual satoshis."
+                                    : "Based on address records only. These transactions are not a verified sequence of spends."}
+                                </Typography>
+                                <Box sx={{ overflowX: "auto" }}>
+                                  <Table size="small" sx={{ "& td": { overflowWrap: "anywhere", minWidth: 90 } }}>
+                                    <TableHead>
+                                      <TableRow>
+                                        <TableCell>Hop</TableCell>
+                                        <TableCell>From</TableCell>
+                                        <TableCell>To</TableCell>
+                                        <TableCell>Transaction</TableCell>
                                       </TableRow>
-                                    ))}
-                                  </TableBody>
-                                </Table>
+                                    </TableHead>
+                                    <TableBody>
+                                      {data.connectionPath.map((edge) => (
+                                        <TableRow key={`${edge.txHash}-${edge.to}`}>
+                                          <TableCell>{edge.hops}</TableCell>
+                                          <TableCell sx={{ fontFamily: "monospace" }}>
+                                            {edge.from || "Non-address script"}
+                                          </TableCell>
+                                          <TableCell sx={{ fontFamily: "monospace" }}>
+                                            {edge.to || "Non-address script"}
+                                          </TableCell>
+                                          <TableCell sx={{ fontFamily: "monospace" }}>
+                                            {edge.txHash}{edge.vout != null && `:${edge.vout}`}
+                                            {edge.prevTxHash && (
+                                              <Typography variant="caption" display="block">
+                                                Input {edge.vin} spends {edge.prevTxHash}:{edge.prevVout}
+                                              </Typography>
+                                            )}
+                                          </TableCell>
+                                        </TableRow>
+                                      ))}
+                                    </TableBody>
+                                  </Table>
+                                </Box>
                               </Box>
                             </>
                           )}

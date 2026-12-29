@@ -64,6 +64,7 @@ test("address checks report hops without reading transaction caches", async () =
       degree: 2,
       hops: 2,
       origin: "seed",
+      pathStatus: "summary",
       connectionPath: [
         { from: "seed", to: "parent", txHash: "parent-tx", amount: 2, hops: 1 },
         { from: "parent", to: "child", txHash: "child-tx", amount: 1, hops: 2 },
