@@ -34,6 +34,7 @@ function mergeAddressRecord(existing, candidate) {
       t: candidate.t,
       n: candidate.n,
       o: candidate.o || null,
+      ...(candidate.v !== undefined ? { v: candidate.v } : {}),
     };
   }
   return null;
@@ -51,6 +52,12 @@ function netMutations(mutations) {
   };
 }
 
+// Match Core's unspendability test, not whether an address was decoded.
+function isUnspendable(script) {
+  const hex = script?.hex;
+  return typeof hex === "string" && (hex.length > 20000 || /^6a/i.test(hex));
+}
+
 function processBlockTaint(block, options = {}) {
   const isSeedAddress = options.isSeedAddress || (() => false);
   const getOutpoint = options.getOutpoint || (() => undefined);
@@ -63,9 +70,10 @@ function processBlockTaint(block, options = {}) {
   const live = new Map();
   const addressSeen = new Map();
 
-  function rememberAddress(address, record) {
+  function rememberAddress(address, record, index) {
     if (!address) return;
     const candidate = addressRecord(record);
+    if (options.compact) candidate.v = index;
     const existing = addressSeen.get(address);
     const merged = mergeAddressRecord(existing, candidate);
     if (!merged) return;
@@ -79,12 +87,12 @@ function processBlockTaint(block, options = {}) {
 
   for (const tx of block.tx || []) {
     const txid = tx.txid || tx.hash;
-    const inputRecords = [];
+    let winner = null;
     let minDegree = Infinity;
     let parent = null;
     let origin = null;
 
-    for (const vin of tx.vin || []) {
+    for (const [i, vin] of (tx.vin || []).entries()) {
       if (vin.coinbase) continue;
       const spentOutpoint = outpointKey(vin.txid, vin.vout);
       const tainted = lookup(spentOutpoint);
@@ -94,61 +102,32 @@ function processBlockTaint(block, options = {}) {
         spent.push(spentOutpoint);
         live.delete(spentOutpoint);
       }
-      inputRecords.push(tainted);
       if (tainted.d < minDegree) {
+        winner = i;
         minDegree = tainted.d;
         parent = tainted.a || null;
         origin = tainted.o || tainted.a || null;
       }
     }
 
-    const outputs = (tx.vout || []).map((vout, index) => ({
-      index,
-      address: vout.scriptPubKey?.address || null,
-      value: vout.value,
-    }));
-
-    const seedOutputs = outputs.filter(
-      (output) => output.address && isSeedAddress(output.address)
-    );
     const taintedByInput = Number.isFinite(minDegree);
-    if (!taintedByInput && seedOutputs.length === 0) continue;
-
-    if (taintedByInput) {
-      const nextDegree = minDegree + 1;
-      const hopAllowed = maxDegree <= 0 || nextDegree <= maxDegree;
-      if (hopAllowed) {
-        for (const output of outputs) {
-          const record = compactRecord({
-            degree: nextDegree,
-            address: output.address,
-            parent,
-            txHash: txid,
-            amount: output.value,
-            origin,
-          });
-          const createdOutpoint = outpointKey(txid, output.index);
-          live.set(createdOutpoint, record);
-          created.push({ outpoint: createdOutpoint, record });
-          rememberAddress(output.address, record);
-        }
-      }
-    } else {
-      for (const output of seedOutputs) {
-        const record = compactRecord({
-          degree: 0,
-          address: output.address,
-          parent: null,
-          txHash: txid,
-          amount: output.value,
-          origin: output.address,
-        });
-        const createdOutpoint = outpointKey(txid, output.index);
-        live.set(createdOutpoint, record);
-        created.push({ outpoint: createdOutpoint, record });
-        rememberAddress(output.address, record);
-      }
+    const degree = taintedByInput ? minDegree + 1 : 0;
+    if (maxDegree > 0 && degree > maxDegree) continue;
+    let emitted = false;
+    for (const [index, output] of (tx.vout || []).entries()) {
+      if (options.compact && (output.unspendable || isUnspendable(output.scriptPubKey))) continue;
+      const address = output.scriptPubKey?.address || null;
+      if (!taintedByInput && !(address && isSeedAddress(address))) continue;
+      const full = compactRecord({ degree, address, parent, txHash: txid,
+        amount: output.value, origin: taintedByInput ? origin : address });
+      const record = options.compact ? { d: degree, a: address, o: full.o } : full;
+      const outpoint = outpointKey(txid, index);
+      live.set(outpoint, record);
+      created.push({ outpoint, record });
+      rememberAddress(address, full, index);
+      emitted = true;
     }
+    if (emitted && taintedByInput && tx.vin.length > 1) options.onWinner?.(txid, winner);
   }
 
   for (const [address, record] of addressSeen) {
@@ -220,6 +199,7 @@ class TaintStore {
 }
 
 module.exports = {
+  isUnspendable,
   processBlockTaint,
   mergeAddressRecord,
   compactRecord,

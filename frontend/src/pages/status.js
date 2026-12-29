@@ -332,10 +332,10 @@ export default function Status() {
                   </Grid>
                   <Grid size={{ xs: 12, sm: 6, md: 3 }}>
                     <Typography variant="subtitle2" color="text.secondary">
-                      Estimated Remaining
+                      {pipeline?.txRate != null ? "Last committed window" : "Estimated Remaining"}
                     </Typography>
                     <Typography>
-                      {getEstimatedTimeRemaining(
+                      {pipeline?.txRate != null ? `${pipeline.txRate.toFixed(1)} tx/s` : getEstimatedTimeRemaining(
                         syncStatus.blocksBehind,
                         pipeline?.throughput
                       )}
@@ -365,6 +365,7 @@ export default function Status() {
                     <Grid size={12}>
                       <Typography variant="caption" color="text.secondary">
                         Address lookup: {pipeline.addressPrefetchSeconds.toFixed(1)}s average · Commit: {pipeline.commitSeconds.toFixed(1)}s average · {pipeline.samples} measured blocks
+                        {pipeline.addressSkips != null && ` · ${formatNumber(pipeline.addressSkips)} address reads avoided`}
                       </Typography>
                     </Grid>
                   )}

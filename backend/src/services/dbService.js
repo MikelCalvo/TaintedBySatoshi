@@ -25,6 +25,7 @@ class DatabaseService {
     this.db = null;
     this.opening = null;
     this.writeQueue = Promise.resolve();
+    this.walletRevision = 0;
     this.dbPath =
       options.dbPath ||
       process.env.DB_PATH ||
@@ -117,6 +118,7 @@ class DatabaseService {
       }
       batch.put(`a:${address}`, taintedInfo);
       batch.put(walletHopIndexKey(address, taintedInfo.d), 1);
+      this.walletRevision++;
       await batch.write();
     });
   }
@@ -133,5 +135,17 @@ class DatabaseService {
   }
 }
 
-module.exports = new DatabaseService();
+const { selectDatabase } = require("./windowSync");
+const dbPath = selectDatabase(process.env);
+const isolated = process.env.SYNC_ENGINE === "window-v2";
+module.exports = new DatabaseService({ dbPath, ...(isolated && {
+  ensureDirectory(dir) {
+    const fs = require("node:fs");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (selectDatabase(process.env) !== dir) throw new Error("Database path changed");
+    if (!fs.readdirSync(dir).length) {
+      fs.writeFileSync(path.join(dir, "TBS-V2"), "window-v2\n", { flag: "wx", mode: 0o600 });
+    }
+  },
+}) });
 module.exports.DatabaseService = DatabaseService;

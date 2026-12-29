@@ -12,19 +12,6 @@ const {
 
 const SCHEMA_VERSION = 4;
 
-let SATOSHI_ADDRESSES = [];
-let SATOSHI_ADDRESS_SET = new Set();
-function loadSatoshiAddresses() {
-  try {
-    const satoshiData = require("../../data/satoshiAddresses");
-    SATOSHI_ADDRESSES = satoshiData.SATOSHI_ADDRESSES || [];
-    SATOSHI_ADDRESS_SET = new Set(SATOSHI_ADDRESSES);
-    return SATOSHI_ADDRESSES.length > 0;
-  } catch (err) {
-    return false;
-  }
-}
-
 function boundedPositiveInt(value, fallback, max) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isInteger(parsed) || parsed < 1) return fallback;
@@ -45,10 +32,8 @@ class BackgroundSyncService {
     this.now = dependencies.now || Date.now;
     this.ensureInitializedOverride = dependencies.ensureInitialized || null;
     this.startSyncLoopOverride = dependencies.startSyncLoop || null;
-    if (dependencies.satoshiAddresses) {
-      SATOSHI_ADDRESSES = dependencies.satoshiAddresses;
-      SATOSHI_ADDRESS_SET = new Set(SATOSHI_ADDRESSES);
-    }
+    this.seedAddresses = [...(dependencies.satoshiAddresses || [])];
+    this.seedSet = new Set(this.seedAddresses);
     this.isRunning = false;
     this.isSyncing = false;
     this.phase = "stopped";
@@ -211,18 +196,18 @@ class BackgroundSyncService {
   async initializeSeedWallets(db) {
     const scanDb = db || (await this.dbService.init());
     const batch = scanDb.batch();
-    for (const address of SATOSHI_ADDRESSES) {
+    for (const address of this.seedAddresses) {
       batch.put(`a:${address}`, this.seedRecord(address));
       batch.put(walletHopIndexKey(address, 0), 1);
     }
     batch.put("seeds_initialized", {
-      count: SATOSHI_ADDRESSES.length,
+      count: this.seedAddresses.length,
       timestamp: Date.now(),
     });
     await batch.write();
-    this.taintStats.taintedWallets = SATOSHI_ADDRESSES.length;
+    this.taintStats.taintedWallets = this.seedAddresses.length;
     this.logger.info(
-      `Initialized ${SATOSHI_ADDRESSES.length.toLocaleString()} Satoshi wallets at 0 hops`
+      `Initialized ${this.seedAddresses.length.toLocaleString()} Satoshi wallets at 0 hops`
     );
   }
 
@@ -242,21 +227,22 @@ class BackgroundSyncService {
     } catch (err) {
       if (err.code !== "LEVEL_NOT_FOUND") throw err;
     }
+    if (marker?.policy) throw new Error("Different database engine: window-v2");
     if (
-      marker?.count === SATOSHI_ADDRESSES.length &&
+      marker?.count === this.seedAddresses.length &&
       marker.progressCounted === true
     ) {
       return;
     }
 
-    const keys = SATOSHI_ADDRESSES.map((address) => `a:${address}`);
+    const keys = this.seedAddresses.map((address) => `a:${address}`);
     const existing = keys.length > 0 ? await scanDb.getMany(keys) : [];
     const batch = scanDb.batch();
     let missing = 0;
-    for (let index = 0; index < SATOSHI_ADDRESSES.length; index++) {
+    for (let index = 0; index < this.seedAddresses.length; index++) {
       if (existing[index]) continue;
-      batch.put(`a:${SATOSHI_ADDRESSES[index]}`, this.seedRecord(SATOSHI_ADDRESSES[index]));
-      batch.put(walletHopIndexKey(SATOSHI_ADDRESSES[index], 0), 1);
+      batch.put(`a:${this.seedAddresses[index]}`, this.seedRecord(this.seedAddresses[index]));
+      batch.put(walletHopIndexKey(this.seedAddresses[index], 0), 1);
       missing += 1;
     }
 
@@ -270,7 +256,7 @@ class BackgroundSyncService {
     const persistedWallets = await this.countWalletRecords(scanDb);
     const taintedWallets = persistedWallets + missing;
     batch.put("seeds_initialized", {
-      count: SATOSHI_ADDRESSES.length,
+      count: this.seedAddresses.length,
       progressCounted: true,
       timestamp: Date.now(),
     });
@@ -304,7 +290,9 @@ class BackgroundSyncService {
       }
 
       let nextInterval;
-      if (this.currentHeight && this.lastProcessedBlock !== null) {
+      if (this.phase === "retrying") {
+        nextInterval = 30000;
+      } else if (this.currentHeight && this.lastProcessedBlock !== null) {
         const blocksBehind = this.currentHeight - this.lastProcessedBlock;
         if (blocksBehind > 1000) {
           nextInterval = 0;
@@ -332,7 +320,7 @@ class BackgroundSyncService {
         __dirname,
         "../../data/satoshiAddresses.js"
       );
-      const DB_PATH = process.env.DB_PATH || path.join(__dirname, "../../data");
+      const DB_PATH = this.dbService.dbPath || path.join(__dirname, "../../data");
 
       if (!fs.existsSync(DB_PATH)) {
         fs.mkdirSync(DB_PATH, { recursive: true });
@@ -345,14 +333,14 @@ class BackgroundSyncService {
       }
 
       this.logger.info("[Init] Step 2: Loading Satoshi addresses...");
-      if (!loadSatoshiAddresses()) {
-        throw new Error("Failed to load Satoshi addresses");
-      }
-      if (SATOSHI_ADDRESSES.length === 0) {
+      const seeds = require("../../data/satoshiAddresses");
+      this.seedAddresses = [...(seeds.SATOSHI_ADDRESSES || [])];
+      this.seedSet = new Set(this.seedAddresses);
+      if (this.seedAddresses.length === 0) {
         throw new Error("No Satoshi addresses found in satoshiAddresses.js");
       }
       this.logger.info(
-        `[Init] Loaded ${SATOSHI_ADDRESSES.length.toLocaleString()} Satoshi addresses`
+        `[Init] Loaded ${this.seedAddresses.length.toLocaleString()} Satoshi addresses`
       );
 
       this.logger.info("[Init] Step 3: Initializing main database...");
@@ -787,6 +775,7 @@ class BackgroundSyncService {
 
   async verifyCheckpoint(progress) {
     if (!progress) return;
+    if (progress.engine && progress.engine !== this.getStatus().config.engine) throw new Error("Different database engine");
     if (progress.schemaVersion !== SCHEMA_VERSION) {
       throw new Error(
         `Incompatible database schema ${progress.schemaVersion}; expected ${SCHEMA_VERSION}. Wipe the taint database and rescan.`
@@ -880,7 +869,7 @@ class BackgroundSyncService {
     }
 
     const raw = processBlockTaint(mapped, {
-      isSeedAddress: (address) => SATOSHI_ADDRESS_SET.has(address),
+      isSeedAddress: (address) => this.seedSet.has(address),
       getOutpoint: (outpoint) =>
         cachedOutpoints.get(outpoint) || fetchedOutpoints.get(outpoint),
       maxDegree: this.config.maxDegree,
@@ -1089,6 +1078,10 @@ class BackgroundSyncService {
   }
 }
 
-module.exports = new BackgroundSyncService();
+const WindowSync = require("./windowSync").windowScanner(BackgroundSyncService, SCHEMA_VERSION);
+module.exports = process.env.SYNC_ENGINE === "window-v2"
+  ? new WindowSync({ filterBytes: 32 * 1024 * 1024 })
+  : new BackgroundSyncService();
 module.exports.BackgroundSyncService = BackgroundSyncService;
 module.exports.SCHEMA_VERSION = SCHEMA_VERSION;
+module.exports.WindowSync = WindowSync;

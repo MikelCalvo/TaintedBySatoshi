@@ -38,5 +38,9 @@ export function getPipelineSummary(status) {
     addressPrefetchSeconds: (pipeline.averageMs?.addressPrefetch || 0) / 1000,
     commitSeconds: (pipeline.averageMs?.commit || 0) / 1000,
     samples: pipeline.samples,
+    ...(status.config?.engine === "window-v2" && pipeline.window && {
+      txRate: pipeline.window.transactionsPerSecond,
+      addressSkips: pipeline.window.addressSkips,
+    }),
   };
 }

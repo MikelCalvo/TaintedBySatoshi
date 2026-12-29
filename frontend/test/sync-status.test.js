@@ -45,3 +45,11 @@ test("pipeline summary exposes average timings only after samples exist", async 
     }
   );
 });
+
+test('v2 status shows transactions only from the last committed window', async () => {
+  const { getPipelineSummary } = await loadHelpers();
+  const status = { config: { engine: 'window-v2' }, metrics: { pipeline: { samples: 1,
+    window: { transactions: 65, transactionsPerSecond: 128.25, addressSkips: 8 } } } };
+  assert.equal(getPipelineSummary(status).txRate, 128.25);
+  assert.equal(getPipelineSummary(status).addressSkips, 8);
+});
