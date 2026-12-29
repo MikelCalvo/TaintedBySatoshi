@@ -29,7 +29,7 @@ async function harness(t, opts = {}) {
   const blocks = chain(); const calls = [];
   const rpc = {
     getAddressFromScript(s) { return s.address || null; },
-    getBlockchainInfo: async () => ({ blocks: blocks.length - 1 }),
+    getBlockchainInfo: async () => ({ chain: 'main', initialblockdownload: false, blocks: blocks.length - 1 }),
     async call(method, [key]) {
       if (method === 'getblockhash') return `b${key}`;
       if (method !== 'getblock') throw new Error('RPC not expected');
@@ -94,10 +94,11 @@ test('v2 projection reads only external inputs then wallets, reopens one atomic 
 
 test('v2 refuses inconsistent hashes, missing transactions and discontinuities before publication', async t => {
   const { db, create, blocks } = await harness(t);
+  const scanner = create(); await scanner.ensureSeedWallets(db);
   for (const delta of [{ hash: 'wrong' }, { previousblockhash: 'oops' }, { height: 7 },
     { tx: [] }, { nTx: 3 }, { tx: [{ ...blocks[1].tx[0], txid: undefined }] }]) {
     blocks[1] = { ...chain()[1], ...delta };
-    await assert.rejects(create().syncNewBlocks(0, 3, db));
+    await assert.rejects(scanner.syncNewBlocks(0, 3, db), /Invalid block|Invalid transaction|Discontinuous/);
     assert.equal(await db.get('scan_progress'), undefined);
   }
 });
@@ -279,4 +280,51 @@ test('malformed marker or same-height policy mismatch stays unavailable even at 
   await db.put('seeds_initialized', { ...await db.get('seeds_initialized'), count: 1 });
   await s.checkAndSync(); assert.equal(s.phase, 'retrying');
   assert.deepEqual(await db.get('scan_progress'), cp);
+});
+
+test('v2 never advances on an incomplete hop marker and recovers when the original is restored', async t => {
+  const { db, create } = await harness(t);
+  const s = create(); await s.ensureSeedWallets(db);
+  const marker = await db.get('wallet_hop_index');
+  for (const change of [{ cursor: 'a:unfinished' }, { complete: 1 }]) {
+    await db.put('wallet_hop_index', { ...marker, ...change });
+    await assert.rejects(s.syncNewBlocks(0, 3, db), /wallet checkpoint/);
+    assert.equal(await db.get('scan_progress'), undefined);
+  }
+  await db.put('wallet_hop_index', marker); await s.checkAndSync();
+  assert.equal((await db.get('scan_progress')).lastBlock, 3);
+});
+
+test('a broken v2 checkpoint cannot pass local seed restoration even when markers match', async t => {
+  const { db, create } = await harness(t);
+  const s = create(); await s.ensureSeedWallets(db); await s.checkAndSync();
+  const cp = await db.get('scan_progress'); assert.equal(cp.lastBlock, 3);
+  for (const delta of [{ engine: 'legacy' }, { policy: 'other' }, { schemaVersion: 3 }, { liveOutpoints: -1 }]) {
+    await db.put('scan_progress', { ...cp, ...delta });
+    await assert.rejects(create().ensureSeedWallets(db), /checkpoint/i);
+  }
+});
+
+test('v2 rejects a non-mainnet tip before committing and clears a recovered error at the same height', async t => {
+  const { db, create, rpc } = await harness(t);
+  const s = create(); await s.ensureSeedWallets(db);
+  rpc.getBlockchainInfo = async () => ({ chain: 'regtest', blocks: 3 });
+  await s.checkAndSync(); assert.equal(await db.get('scan_progress'), undefined);
+  rpc.getBlockchainInfo = async () => ({ chain: 'main', blocks: 3, initialblockdownload: false });
+  await s.checkAndSync(); assert.equal(s.lastProcessedBlock, 3);
+  rpc.getBlockchainInfo = async () => ({ chain: 'main', blocks: 3, initialblockdownload: true });
+  await s.checkAndSync(); assert.equal(s.phase, 'retrying');
+  rpc.getBlockchainInfo = async () => ({ chain: 'main', blocks: 3, initialblockdownload: false });
+  await s.checkAndSync(); assert.equal(s.lastError, null);
+});
+
+test('caught-up v2 clears a previous RPC failure without replaying transactions', async t => {
+  const { db, create, rpc, calls } = await harness(t);
+  const s = create(); await s.ensureSeedWallets(db); await s.checkAndSync();
+  const before = calls.length; assert.equal(before, 4);
+  const healthy = rpc.getBlockchainInfo;
+  rpc.getBlockchainInfo = async () => { throw new Error('RPC offline'); };
+  await s.checkAndSync(); assert.match(s.lastError.message, /offline/);
+  rpc.getBlockchainInfo = healthy;
+  await s.checkAndSync(); assert.equal(s.lastError, null); assert.equal(calls.length, before);
 });

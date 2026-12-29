@@ -140,6 +140,9 @@ class BitcoinRPC {
       }
 
       const info = response.data.result;
+      if (process.env.SYNC_ENGINE === "window-v2" && info?.chain !== "main") {
+        throw new Error("Pilot requires Bitcoin mainnet");
+      }
       logger.info("\n=== Bitcoin Node Status ===");
       logger.info("------------------------");
       logger.info(`Network:     ${info.chain}`);

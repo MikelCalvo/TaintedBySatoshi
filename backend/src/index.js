@@ -19,6 +19,15 @@ const path = require("path");
 const app = express();
 const PORT = process.env.PORT || 3001;
 const isDevelopment = process.env.NODE_ENV === "development";
+const pilot = process.env.SYNC_ENGINE === "window-v2";
+
+// A v2 marker by itself is not a validated generation. Do not serve empty
+// negatives, stale policies or a partial index while preparing the pilot.
+function pilotReadable() {
+  return walletIndexService.isReady() && backgroundSyncService.dbReady &&
+    backgroundSyncService.durableCheckpoint.height !== null &&
+    !backgroundSyncService.lastError;
+}
 
 // Trust proxy (nginx, cloudflare, etc.) for correct IP detection in rate limiting
 app.set("trust proxy", 1);
@@ -165,7 +174,13 @@ app.use((err, req, res, next) => {
 app.get("/api/sync-status", (req, res) => {
   try {
     const status = backgroundSyncService.getStatus();
-    res.json({ ...status, walletIndex: walletIndexService.getStatus() });
+    const result = { ...status, walletIndex: walletIndexService.getStatus() };
+    if (pilot) {
+      const ready = pilotReadable();
+      const indexed = ready ? status.stats.taintedWallets : 0;
+      result.walletIndex = { ready, phase: ready ? "ready" : status.phase, indexed, total: indexed };
+    }
+    res.json(result);
   } catch (error) {
     logger.error("Error getting sync status", { error: error.message });
     res.status(500).json({
@@ -265,6 +280,13 @@ app.get("/api/analytics/status", async (req, res) => {
   }
 });
 
+if (pilot) {
+  app.use(["/api/check", "/api/wallets"], (req, res, next) => {
+    if (pilotReadable()) return next();
+    res.set("Retry-After", "30").status(503).json({ error: "Pilot checkpoint not available" });
+  });
+}
+
 // Check if an address is connected to Satoshi
 app.get("/api/check/:address", addressCheckLimiter, async (req, res) => {
   const controller = new AbortController();
@@ -336,10 +358,15 @@ const server = app.listen(PORT, () => {
     try {
       // A completed durable wallet index stays readable during an RPC outage.
       // This only restores its marker; partial backfills still wait for seeds.
-      await walletIndexService.restoreCompleted();
+      if (!pilot) await walletIndexService.restoreCompleted();
       logger.info("Starting background sync service...");
       await backgroundSyncService.start();
-      await walletIndexService.ensureStarted();
+      if (!pilot) {
+        await walletIndexService.ensureStarted();
+      } else if (backgroundSyncService.dbReady) {
+        // Every pilot batch includes the complete index. Never run a legacy backfill.
+        await walletIndexService.restoreCompleted();
+      }
     } catch (error) {
       logger.error("Failed to start background sync service", { error: error.message });
     }

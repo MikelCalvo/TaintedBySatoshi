@@ -48,3 +48,21 @@ test('Core initial download rejects startup instead of terminating HTTP', async 
   await assert.rejects(rpc.testConnection(), /initial block download/i);
   assert.equal(exit.mock.callCount(), 0);
 });
+
+test('legacy refuses a marked pilot directory before LevelDB can recover the WAL', t => {
+  const { target } = setup(t);
+  fs.mkdirSync(target); fs.writeFileSync(path.join(target, 'TBS-V2'), 'window-v2\n');
+  assert.throws(() => selectDatabase({ DB_PATH: target }), /engine/);
+});
+
+test('pilot cannot start seed extraction with a non-mainnet RPC', async t => {
+  process.env.BITCOIN_RPC_USER = process.env.BITCOIN_RPC_PASS = 'offline';
+  const prior = process.env.SYNC_ENGINE;
+  const rpc = require('../src/services/bitcoinRPC');
+  process.env.SYNC_ENGINE = 'window-v2';
+  t.after(() => { if (prior === undefined) delete process.env.SYNC_ENGINE; else process.env.SYNC_ENGINE = prior; });
+  t.mock.method(require('axios'), 'post', async () => ({ data: { result: {
+    chain: 'regtest', initialblockdownload: false, headers: 5, blocks: 5, verificationprogress: 1, size_on_disk: 1,
+  } } }));
+  await assert.rejects(rpc.testConnection(), /mainnet/i);
+});

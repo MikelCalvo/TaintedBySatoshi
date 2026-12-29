@@ -18,7 +18,10 @@ function selectDatabase(env) {
   const path = require('node:path');
   const fs = require('node:fs');
   const legacy = env.DB_PATH || path.resolve(__dirname, '../../data');
-  if (!env.SYNC_ENGINE || env.SYNC_ENGINE === 'legacy') return legacy;
+  if (!env.SYNC_ENGINE || env.SYNC_ENGINE === 'legacy') {
+    if (fs.existsSync(path.join(legacy, 'TBS-V2'))) throw new Error('Different database engine: window-v2');
+    return legacy;
+  }
   if (env.SYNC_ENGINE !== ENGINE) throw new Error('Unknown sync engine');
   const target = env.TBS_V2_PATH;
   if (!target || !path.isAbsolute(target)) throw new Error('Absolute TBS_V2_PATH required');
@@ -299,7 +302,15 @@ function windowScanner(Base, schemaVersion) {
       this.taintStats.taintedWallets = this.seedSet.size;
     }
 
+    validateTip(info) {
+      if (info?.chain !== 'main' || info.initialblockdownload !== false ||
+          !Number.isSafeInteger(info.blocks) || info.blocks < 0) {
+        throw new Error('Expected a synchronized mainnet node');
+      }
+    }
+
     async checkGeneration(db, cp, marker) {
+      if (cp !== undefined) this.validateCheckpoint(cp);
       if (marker?.policy !== this.policy() || marker.count !== this.seedSet.size || marker.progressCounted !== true) {
         throw new Error('Incompatible seed policy');
       }
@@ -307,17 +318,22 @@ function windowScanner(Base, schemaVersion) {
         throw new Error('Missing or inconsistent checkpoint');
       }
       const index = await db.get('wallet_hop_index');
-      if (!index?.complete || index.version !== 1 || index.indexed !== (cp?.taintedWallets ?? this.seedSet.size)) {
+      if (index?.complete !== true || index.version !== 1 || index.cursor !== null || index.indexed !== (cp?.taintedWallets ?? this.seedSet.size)) {
         throw new Error('Inconsistent wallet checkpoint');
       }
     }
 
-    async verifyCheckpoint(cp) {
-      if (!cp) return;
-      if (cp.policy !== this.policy() || cp.engine !== ENGINE || !cp.blockHash ||
+    validateCheckpoint(cp) {
+      if (cp?.schemaVersion !== schemaVersion || cp.policy !== this.policy() || cp.engine !== ENGINE ||
+          typeof cp.blockHash !== 'string' || !cp.blockHash || cp.taintedWallets < this.seedSet.size ||
           ![cp.lastBlock, cp.liveOutpoints, cp.taintedWallets].every(n => Number.isSafeInteger(n) && n >= 0)) {
         throw new Error('Incompatible checkpoint policy');
       }
+    }
+
+    async verifyCheckpoint(cp) {
+      if (cp === undefined) return;
+      this.validateCheckpoint(cp);
       await super.verifyCheckpoint(cp);
     }
 

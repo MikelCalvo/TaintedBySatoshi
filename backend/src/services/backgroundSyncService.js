@@ -407,6 +407,7 @@ class BackgroundSyncService {
       this.phase = "syncing";
 
       const blockchainInfo = await this.bitcoinRPC.getBlockchainInfo();
+      this.validateTip?.(blockchainInfo);
       this.currentHeight = blockchainInfo.blocks;
 
       const scanDb = await this.dbService.init();
@@ -455,6 +456,7 @@ class BackgroundSyncService {
         this.activeSync = this.syncNewBlocks(startBlock, endBlock, scanDb);
         await this.activeSync;
       } else {
+        this.lastError = null;
         this.syncStats.lastSyncTime = new Date().toISOString();
       }
     } catch (error) {
