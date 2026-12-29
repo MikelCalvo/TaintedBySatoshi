@@ -180,7 +180,7 @@ Please wait for the sync to complete before running the update-satoshi-data scri
 
 Current Progress: ${progress}%
 `);
-        process.exit(1);
+        throw new Error("Bitcoin Core is in initial block download");
       }
 
       logger.info("\n✓ Node is fully synced!");

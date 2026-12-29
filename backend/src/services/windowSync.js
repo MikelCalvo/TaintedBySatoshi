@@ -30,14 +30,22 @@ function selectDatabase(env) {
       return path.join(canonical(path.dirname(p)), path.basename(p));
     }
   }
-  const primary = canonical(path.resolve(legacy)).toLowerCase();
+  const protectedPaths = [legacy, env.ANALYTICS_DB_PATH || path.resolve(__dirname, '../../data/analytics')];
   const candidate = root.toLowerCase();
-  if (path.basename(root) !== ENGINE || canonical(root) !== root || primary === candidate ||
-      primary.startsWith(candidate + path.sep) || candidate.startsWith(primary + path.sep)) {
+  const overlaps = protectedPaths.some(p => {
+    const primary = canonical(path.resolve(p)).toLowerCase();
+    return primary === candidate || primary.startsWith(candidate + path.sep) ||
+      candidate.startsWith(primary + path.sep) || primary === path.parse(primary).root;
+  });
+  if (path.basename(root) !== ENGINE || canonical(root) !== root || overlaps) {
     throw new Error('Expected isolated window-v2 database');
   }
-  if (fs.existsSync(root) && fs.readdirSync(root).length && !fs.existsSync(path.join(root, 'TBS-V2'))) {
-    throw new Error('Refusing to open unmarked database');
+  if (fs.existsSync(root) && fs.readdirSync(root).length) {
+    const file = path.join(root, 'TBS-V2');
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.size !== 10 || fs.readFileSync(file, 'utf8') !== 'window-v2\n') {
+      throw new Error('Missing or invalid window-v2 marker');
+    }
   }
   return root;
 }

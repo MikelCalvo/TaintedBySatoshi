@@ -19,7 +19,7 @@ class AnalyticsService {
     // retentionDays: 0 = infinite retention (never delete old data)
     const retentionEnv = process.env.ANALYTICS_RETENTION_DAYS;
     this.config = {
-      enabled: process.env.ANALYTICS_ENABLED !== "false",
+      enabled: process.env.SYNC_ENGINE !== "window-v2" && process.env.ANALYTICS_ENABLED !== "false",
       dbPath:
         process.env.ANALYTICS_DB_PATH ||
         path.join(__dirname, "../../data/analytics"),
