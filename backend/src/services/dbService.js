@@ -66,25 +66,24 @@ class DatabaseService {
     }
 
     this.opening = (async () => {
-      try {
-        this.ensureDirectory(this.dbPath);
-        if (!this.db || this.db.status === "closed") {
-          this.db = this.createDatabase(this.dbPath, this.databaseOptions);
-        }
-        if (this.db.status !== "open") {
-          await this.db.open();
-        }
-        this.logger.info(`Database initialized at: ${this.dbPath}`);
-        return this.db;
-      } catch (error) {
-        this.db = null;
-        throw error;
-      } finally {
-        this.opening = null;
+      this.ensureDirectory(this.dbPath);
+      if (!this.db || this.db.status === "closed") {
+        this.db = this.createDatabase(this.dbPath, this.databaseOptions);
       }
+      if (this.db.status !== "open") await this.db.open();
+      this.logger.info(`Database initialized at: ${this.dbPath}`);
+      return this.db;
     })();
 
-    return this.opening;
+    // Clear only after assignment, including when directory setup threw synchronously.
+    try {
+      return await this.opening;
+    } catch (error) {
+      this.db = null;
+      throw error;
+    } finally {
+      this.opening = null;
+    }
   }
 
   async close() {
