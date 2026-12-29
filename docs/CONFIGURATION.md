@@ -29,7 +29,11 @@ Create `backend/.env` with these variables:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DB_PATH` | Main database path | `./data/satoshi-transactions` |
+| `DB_PATH` | Legacy database path (set explicitly, outside the pilot) | `backend/data` |
+| `SYNC_ENGINE` | `legacy` or experimental [window-v2](SYNC_V2.md) | `legacy` |
+| `TBS_V2_PATH` | Absolute dedicated path ending in `/window-v2`, required for the pilot | unset |
+
+The pilot binds to `127.0.0.1`, disables analytics and caps concurrent block fetches at four. It does not import the legacy database.
 
 ### Processing
 

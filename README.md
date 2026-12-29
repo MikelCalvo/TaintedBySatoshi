@@ -2,15 +2,15 @@
 
 ![Tainted By Satoshi](docs/images/landing_screenshot.png)
 
-Web application that lists every Bitcoin wallet connected to Satoshi Nakamoto and the hop count of that connection.
+Explore Bitcoin addresses reached by outgoing payments from a set of addresses associated with Satoshi Nakamoto. Results reflect the scanned part of the chain, not proof of ownership.
 
 **Try it live:** [TaintedBySatoshi.com](https://taintedbysatoshi.com)
 
 ## Features
 
-- List every wallet that received coins originating from Patoshi/Satoshi coinbases
-- Show the shortest hop count and the reconstructed parent path
-- Persist only live tainted UTXOs plus one compact record per wallet
+- Browse marked addresses and their lowest recorded hop counts
+- Distinguish verified spends, legacy address summaries and unavailable paths
+- Track live marked outputs and index addresses by hop count
 - Uses verified Patoshi pattern analysis (21,953 blocks)
 - Privacy-respecting analytics (no cookies, anonymous data)
 - Background blockchain synchronization from genesis
@@ -65,7 +65,7 @@ Access at http://localhost:3000
 
 ### Initialize Database
 
-The first backend start extracts ~22,000 Patoshi addresses if needed, then scans from genesis. Schema version 4 stores live tainted UTXOs (`u:txid:vout`) and one compact hop record per wallet (`a:address`). Older databases cannot be resumed; wipe `DB_PATH` and rescan.
+The first backend start extracts ~22,000 Patoshi addresses if needed, then scans from genesis. Schema version 4 stores live tainted UTXOs (`u:txid:vout`) and one compact hop record per wallet (`a:address`). Keep incompatible databases intact. Use a separate empty path for a rescan. The [window scanner](docs/SYNC_V2.md) is opt-in and requires its own database.
 
 ```bash
 cd backend
@@ -92,19 +92,21 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full production setup.
 
 ### `GET /api/check/:address`
 
-Return the shortest hop count from Satoshi to an address.
+Return the minimum observed hop count from a seed address. For connected non-seed addresses, `pathStatus` is `verified`, `summary` or `unavailable`.
 
 **Response:**
 ```json
 {
   "isConnected": true,
   "isSatoshiAddress": false,
-  "degree": 3,
-  "hops": 3,
+  "degree": 1,
+  "hops": 1,
+  "pathStatus": "summary",
   "origin": "1A1z...",
   "connectionPath": [
     {"from": "1A1z...", "to": "1BvB...", "txHash": "abc123...", "amount": 50, "hops": 1}
-  ]
+  ],
+  "transactions": [{"hash": "abc123...", "amount": 50}]
 }
 ```
 
@@ -135,9 +137,9 @@ Return the shortest hop count from Satoshi to an address.
 
 ## Notes
 
-- Only tracks **outgoing** taint from Patoshi/Satoshi coinbases. Paying a Satoshi address does not taint the sender.
+- A clean payment to a seed marks that output, not the sender or its other outputs. A marked input propagates to all spendable outputs.
 - Supports all address types (P2PKH, P2SH, SegWit)
-- Spent tainted outputs are deleted. The database grows with live UTXOs and unique wallets, not with full history.
+- Spent tainted outputs are deleted. The pilot also retains compact input choices for later spend verification.
 
 ## Contributing
 
