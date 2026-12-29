@@ -5,12 +5,15 @@ const logger = require("../utils/logger");
 let SATOSHI_ADDRESSES = [];
 let SATOSHI_ADDRESS_SET = new Set();
 let SATOSHI_NOTES = {};
-try {
-  const satoshiData = require("../../data/satoshiAddresses");
-  SATOSHI_ADDRESSES = satoshiData.SATOSHI_ADDRESSES || [];
+function reloadSeeds() {
+  const data = require("../../data/satoshiAddresses");
+  SATOSHI_ADDRESSES = data.SATOSHI_ADDRESSES || [];
   SATOSHI_ADDRESS_SET = new Set(SATOSHI_ADDRESSES);
-  SATOSHI_NOTES = satoshiData.SATOSHI_NOTES || {};
-} catch (err) {
+  SATOSHI_NOTES = data.SATOSHI_NOTES || {};
+}
+try {
+  reloadSeeds();
+} catch (error) {
   logger.warn("Note: satoshiAddresses.js not found. Run initialization first.");
 }
 
@@ -157,5 +160,6 @@ module.exports = {
   checkAddressConnection,
   buildConnectionPath,
   listTaintedWallets,
-  SATOSHI_ADDRESSES,
+  reloadSeeds,
+  get SATOSHI_ADDRESSES() { return SATOSHI_ADDRESSES; },
 };

@@ -5,6 +5,12 @@ const { walletHopIndexKey: hop } = require('./walletIndexKeys');
 
 const ENGINE = 'window-v2';
 const PAGE = 4096;
+const bip30 = new Map([
+  ['00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec',
+    'd5d27987d2a3dfc724e359870c6644b40e497bdc0589a033220fe15429d88599'],
+  ['00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721',
+    'e3bf3d07d4b0375638d5f1db5255fe07ba2c4cb067cd81b84ee974b6585fb468'],
+]);
 
 // The opt-in engine always uses a dedicated leaf. Refuse aliases, including
 // symlinks to the active tree, before opening LevelDB (opening can recover WAL).
@@ -132,7 +138,7 @@ async function lookup(db, prefix, keys, consume) {
 async function inputs(sync, db, blocks, metrics) {
   const consumed = new Set();
   const producers = new Map(), missing = [], live = new Map();
-  for (const { tx } of blocks) {
+  for (const { tx, hash } of blocks) {
     for (const t of tx) {
       for (const v of t.vin) {
         if (v.coinbase) continue;
@@ -147,7 +153,14 @@ async function inputs(sync, db, blocks, metrics) {
         if (cached) live.set(k, cached);
         else missing.push(k);
       }
-      if (producers.has(t.txid)) throw new Error('Duplicate producer in window');
+      if (producers.has(t.txid)) {
+        // BIP30: the two historical overwrites can fall inside a single
+        // window. Neither coinbase pays a tracked seed on mainnet.
+        if (bip30.get(hash) !== t.txid || !t.vin[0]?.coinbase ||
+            t.vout.some(o => sync.seedSet.has(o.scriptPubKey.address))) {
+          throw new Error('Duplicate producer in window');
+        }
+      }
       producers.set(t.txid, t.vout.length);
     }
   }
@@ -242,6 +255,15 @@ function windowScanner(Base, schemaVersion) {
       return p;
     }
 
+    validateSeedData(data) {
+      const { PATOSHI_BLOCKS } = require('../data/patoshiBlocks');
+      const expected = new Set([0, 1, 2, ...PATOSHI_BLOCKS]);
+      const actual = new Set(this.seedAddresses.map(a => data.ADDRESS_METADATA?.[a]?.blockHeight));
+      if (expected.size !== actual.size || [...expected].some(h => !actual.has(h))) {
+        throw new Error('Incomplete seed metadata; rebuild the seed file before starting v2');
+      }
+    }
+
     policy() {
       if (!this.seedSet.size || this.seedSet.size !== this.seedAddresses.length) throw new Error('Invalid seed policy');
       return createHash('sha256').update(JSON.stringify([ENGINE, this.config.maxDegree,
@@ -252,11 +274,9 @@ function windowScanner(Base, schemaVersion) {
       const policy = this.policy();
       const marker = await db.get('seeds_initialized');
       if (marker) {
-        await this.checkGeneration(db, await db.get('scan_progress'), marker);
-        if (marker.policy !== policy || marker.count !== this.seedSet.size || !marker.progressCounted) {
-          throw new Error('Seed policy mismatch or legacy database');
-        }
-        this.taintStats.taintedWallets = (await db.get('scan_progress'))?.taintedWallets ?? marker.count;
+        const cp = await db.get('scan_progress');
+        await this.checkGeneration(db, cp, marker);
+        this.taintStats.taintedWallets = cp?.taintedWallets ?? marker.count;
         return;
       }
       if ((await db.keys({ limit: 1 }).all()).length) throw new Error('Missing policy on nonempty or legacy database');
@@ -272,7 +292,9 @@ function windowScanner(Base, schemaVersion) {
     }
 
     async checkGeneration(db, cp, marker) {
-      if (marker?.policy !== this.policy()) throw new Error('Incompatible seed policy');
+      if (marker?.policy !== this.policy() || marker.count !== this.seedSet.size || marker.progressCounted !== true) {
+        throw new Error('Incompatible seed policy');
+      }
       if ((marker.lastBlock ?? -1) !== (cp?.lastBlock ?? -1) || marker.blockHash !== cp?.blockHash) {
         throw new Error('Missing or inconsistent checkpoint');
       }

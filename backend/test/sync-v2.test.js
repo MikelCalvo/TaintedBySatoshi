@@ -249,3 +249,34 @@ test('same-degree later funding must never win; invalid historical state never b
   await assert.rejects(s.syncNewBlocks(0, 3, db), /provenance/);
   assert.equal(await db.get('scan_progress'), undefined);
 });
+
+test('the historical BIP30 duplicate coinbases are clean, not a second producer or a skipped block', async t => {
+  const { db, create, blocks, rpc } = await harness(t);
+  const s = create(); await s.ensureSeedWallets(db);
+  const id = 'd5d27987d2a3dfc724e359870c6644b40e497bdc0589a033220fe15429d88599';
+  const hash = '00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec';
+  const original = { ...block(91812, pay(id, [], 'ordinary')), hash: 'b91812' };
+  const cp = { lastBlock: 91811, blockHash: 'b91811', taintedWallets: 2, liveOutpoints: 0,
+    engine: 'window-v2', policy: s.policy(), schemaVersion: 4 };
+  await db.put('scan_progress', cp);
+  await db.put('seeds_initialized', { ...await db.get('seeds_initialized'), lastBlock: 91811, blockHash: 'b91811' });
+  blocks.length = 0;
+  rpc.call = async (method, [key]) => {
+    if (method === 'getblockhash') return key === 91842 ? hash : `b${key}`;
+    if (key === hash) return { ...block(91842, pay(id, [], 'ordinary')), hash };
+    if (key === 'b91812') return original;
+    return block(Number(key.slice(1)), pay('regular' + key, [], 'ordinary'));
+  };
+  await s.syncNewBlocks(91812, 91842, db);
+  assert.equal((await db.get('scan_progress')).lastBlock, 91842);
+  assert.equal((await db.get('scan_progress')).liveOutpoints, 0);
+});
+
+test('malformed marker or same-height policy mismatch stays unavailable even at tip', async t => {
+  const { db, create } = await harness(t);
+  const s = create(); await s.ensureSeedWallets(db); await s.checkAndSync();
+  const cp = await db.get('scan_progress'); assert.equal(cp.lastBlock, 3);
+  await db.put('seeds_initialized', { ...await db.get('seeds_initialized'), count: 1 });
+  await s.checkAndSync(); assert.equal(s.phase, 'retrying');
+  assert.deepEqual(await db.get('scan_progress'), cp);
+});

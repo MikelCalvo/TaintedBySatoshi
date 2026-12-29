@@ -330,12 +330,14 @@ class BackgroundSyncService {
         this.logger.info("[Init] Patoshi addresses not found, extracting before sync...");
         const { extractPatoshiAddresses } = require("../scripts/extractPatoshiAddresses");
         await extractPatoshiAddresses();
+        require("./bitcoinService").reloadSeeds();
       }
 
       this.logger.info("[Init] Step 2: Loading Satoshi addresses...");
       const seeds = require("../../data/satoshiAddresses");
       this.seedAddresses = [...(seeds.SATOSHI_ADDRESSES || [])];
       this.seedSet = new Set(this.seedAddresses);
+      this.validateSeedData?.(seeds);
       if (this.seedAddresses.length === 0) {
         throw new Error("No Satoshi addresses found in satoshiAddresses.js");
       }
@@ -417,6 +419,9 @@ class BackgroundSyncService {
         if (err.code !== "LEVEL_NOT_FOUND") throw err;
       }
 
+      if (this.checkGeneration) {
+        await this.checkGeneration(scanDb, progress, await scanDb.get("seeds_initialized"));
+      }
       if (progress) {
         await this.verifyCheckpoint(progress);
         lastProcessedBlock = progress.lastBlock ?? -1;

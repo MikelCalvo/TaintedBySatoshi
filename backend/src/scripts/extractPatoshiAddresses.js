@@ -77,6 +77,10 @@ async function extractPatoshiAddresses() {
 
       // Get coinbase transaction (first transaction in block)
       const coinbaseTx = block.tx[0];
+      if (block.hash !== hash || block.height !== height || !coinbaseTx?.vin?.[0]?.coinbase ||
+          !coinbaseTx.vout?.some(o => bitcoinRPC.getAddressFromScript(o.scriptPubKey))) {
+        throw new Error(`Missing coinbase destination at ${height}`);
+      }
 
       // Extract all addresses from coinbase outputs
       for (const vout of coinbaseTx.vout) {
@@ -97,7 +101,7 @@ async function extractPatoshiAddresses() {
       }
     } catch (error) {
       console.error(`Error processing block ${height}:`, error.message);
-      continue;
+      throw error;
     }
   }
 
@@ -199,7 +203,7 @@ if (require.main === module) {
       process.exit(0);
     })
     .catch((error) => {
-      console.error("\n❌ Extraction failed:", error);
+      console.error("\n❌ Extraction failed:", error.message);
       process.exit(1);
     });
 }
