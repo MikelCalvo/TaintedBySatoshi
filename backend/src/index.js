@@ -348,28 +348,30 @@ process.on('uncaughtException', (error) => {
   }
 });
 
-const server = app.listen(PORT, () => {
+const { startWithRetry } = require("./services/startupRetry");
+let cancelStartup;
+const server = app.listen(PORT, pilot ? "127.0.0.1" : undefined, () => {
   logger.info(`Server running on port ${PORT}`);
   logger.info(`Health check: http://localhost:${PORT}/api/health`);
   logger.info(`Sync status: http://localhost:${PORT}/api/sync-status`);
 
-  // Start background sync service in next tick to avoid blocking
-  setImmediate(async () => {
-    try {
+  setImmediate(() => {
+    if (shuttingDown) return;
+    cancelStartup = startWithRetry(async () => {
       // A completed durable wallet index stays readable during an RPC outage.
       // This only restores its marker; partial backfills still wait for seeds.
       if (!pilot) await walletIndexService.restoreCompleted();
+      if (shuttingDown) return;
       logger.info("Starting background sync service...");
       await backgroundSyncService.start();
+      if (shuttingDown) return;
       if (!pilot) {
         await walletIndexService.ensureStarted();
       } else if (backgroundSyncService.dbReady) {
         // Every pilot batch includes the complete index. Never run a legacy backfill.
         await walletIndexService.restoreCompleted();
       }
-    } catch (error) {
-      logger.error("Failed to start background sync service", { error: error.message });
-    }
+    }, logger);
   });
 
   // Start analytics service
@@ -387,6 +389,7 @@ let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  cancelStartup?.();
   logger.info(`Received ${signal}, shutting down gracefully`);
   backgroundSyncService.requestStop();
 
