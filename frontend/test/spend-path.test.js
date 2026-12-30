@@ -10,3 +10,8 @@ test('the address view distinguishes spend evidence, legacy summaries and gaps',
     assert.ok(page.includes(copy), copy);
   }
 });
+
+test('the address result and request lifetime belong to one route', () => {
+  assert.match(page, /<AddressResult key=\{address\}/);
+  assert.match(page, /return \(\) => controller\.abort\(\)/);
+});

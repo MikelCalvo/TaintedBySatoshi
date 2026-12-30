@@ -69,3 +69,74 @@ test('missing historical evidence never fabricates a path or loses the count', a
   assert.equal(r.degree, 3); assert.equal(r.pathStatus, 'unavailable');
   assert.deepEqual(r.connectionPath, []); assert.deepEqual(r.transactions, []);
 });
+
+test('selector failure preserves the known degree, without publishing an unverified path', async t => {
+  const { query } = multiInput(t, async () => { throw Object.assign(new Error('read failed'), { code: 'EIO' }); });
+  const result = await query();
+  assert.equal(result.degree, 1);
+  assert.equal(result.pathStatus, 'unavailable');
+  assert.deepEqual(result.connectionPath, []);
+});
+
+function multiInput(t, selector) {
+  const record = { d: 1, n: 1, o: 'seed', t: 'payment', v: 0 };
+  const db = { async get(key) {
+    if (key === 'a:recipient') return record;
+    if (key === 'i:payment') return selector();
+    throw new Error('unexpected key');
+  } };
+  t.mock.method(service, 'init', async () => db);
+  const rpc = {
+    async call(method, [id]) {
+      const address = id === 'payment' ? 'recipient' : 'seed';
+      return { txid: id, confirmations: 1, vin: [{ txid: 'clean', vout: 0 }, { txid: 'source', vout: 0 }],
+        vout: [{ n: 0, value: 1, scriptPubKey: { address } }] };
+    },
+    getAddressFromScript(s) { return s.address; },
+  };
+  return { query: signal => checkAddressConnection('recipient', { rpc, signal }) };
+}
+
+test('an aborted selector releases both verification slots without waiting for native I/O', async t => {
+  const held = [];
+  const controller = new AbortController();
+  const { query } = multiInput(t, () => held.length >= 2 ? 1 : new Promise((resolve, reject) => held.push({ resolve, reject })));
+  const pending = Promise.all([query(controller.signal), query(controller.signal)]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(held.length, 2);
+  assert.equal((await query()).pathStatus, 'unavailable');
+  controller.abort();
+  try {
+    const results = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve(null)))]);
+    assert.ok(results, 'selector was still blocking the request');
+    for (const result of results) {
+      assert.equal(result.pathStatus, 'unavailable'); assert.equal(result.degree, 1);
+    }
+    assert.equal((await query()).pathStatus, 'verified');
+  } finally {
+    held[0].resolve(1); held[1].reject(new Error('late I/O failure')); await pending.catch(() => {});
+  }
+});
+
+test('legacy summary I/O failure and timeout preserve the published degree, primary errors still fail', async t => {
+  let behavior = 'error';
+  const blocked = Promise.withResolvers();
+  const db = { async get(key) {
+    if (key === 'a:child' && behavior !== 'primary') return c;
+    if (behavior === 'stall') return blocked.promise;
+    throw Object.assign(new Error('legacy read failed'), { code: 'EIO' });
+  } };
+  t.mock.method(service, 'init', async () => db);
+  const failed = await checkAddressConnection('child');
+  assert.equal(failed.degree, 3); assert.equal(failed.pathStatus, 'unavailable');
+  behavior = 'stall';
+  const ctrl = new AbortController();
+  const result = checkAddressConnection('child', { signal: ctrl.signal });
+  await new Promise(resolve => setImmediate(resolve)); ctrl.abort();
+  try {
+    const stopped = await Promise.race([result, new Promise(resolve => setImmediate(() => resolve(null)))]);
+    assert.equal(stopped?.degree, 3); assert.equal(stopped?.pathStatus, 'unavailable');
+  } finally { blocked.resolve(undefined); }
+  behavior = 'primary';
+  await assert.rejects(checkAddressConnection('child'), { code: 'EIO' });
+});

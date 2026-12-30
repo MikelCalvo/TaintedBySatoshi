@@ -1,5 +1,5 @@
 const dbService = require("./dbService");
-const { verifySpendPath } = require("./spendPath");
+const { verifySpendPath, optionalPath } = require("./spendPath");
 const logger = require("../utils/logger");
 
 let SATOSHI_ADDRESSES = [];
@@ -114,7 +114,7 @@ async function checkAddressConnection(address, options = {}) {
     const indexed = taintedInfo.v !== undefined;
     const connectionPath = indexed
       ? await verifySpendPath(db, address, taintedInfo, options)
-      : await buildConnectionPath(db, address, taintedInfo, 128, options.signal);
+      : await optionalPath(options.signal, signal => buildConnectionPath(db, address, taintedInfo, 128, signal));
     const pathStatus = connectionPath.length ? (indexed ? "verified" : "summary") : "unavailable";
     return {
       isConnected: true,

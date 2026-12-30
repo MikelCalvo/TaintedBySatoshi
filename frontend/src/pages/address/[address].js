@@ -43,18 +43,27 @@ const getDegreeDescription = (degree) => {
 };
 
 export default function AddressPage({ address, initialLoad }) {
+  // Next reuses the page across client-side searches. Reset before rendering
+  // the next address, not one effect later with the previous verified spend.
+  return <AddressResult key={address} address={address} initialLoad={initialLoad} />;
+}
+
+function AddressResult({ address, initialLoad }) {
   const [isLoading, setIsLoading] = useState(initialLoad);
   const [error, setError] = useState(null);
   const [data, setData] = useState(null);
   const [syncStatus, setSyncStatus] = useState(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     const retryWithBackoff = async (fn, retries = 2) => {
       for (let i = 0; i < retries; i++) {
         try {
+          signal.throwIfAborted();
           return await fn();
         } catch (error) {
-          if (i === retries - 1) throw error;
+          if (signal.aborted || i === retries - 1) throw error;
           await new Promise((resolve) =>
             setTimeout(resolve, (i + 1) * 1000)
           );
@@ -65,11 +74,11 @@ export default function AddressPage({ address, initialLoad }) {
     const fetchSyncStatus = async () => {
       try {
         const response = await fetch(`${API_URL}/api/sync-status`, {
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
         });
         if (response.ok) {
           const data = await response.json();
-          setSyncStatus(data);
+          if (!signal.aborted) setSyncStatus(data);
         }
       } catch {
         // Silently fail - sync status is informational
@@ -82,6 +91,7 @@ export default function AddressPage({ address, initialLoad }) {
           // Encode address to prevent URL injection
           const encodedAddress = encodeURIComponent(address);
           const response = await fetch(`${API_URL}/api/check/${encodedAddress}`, {
+            signal,
             headers: {
               Accept: "application/json",
               "Cache-Control": "no-cache",
@@ -95,15 +105,17 @@ export default function AddressPage({ address, initialLoad }) {
           return response.json();
         });
 
+        if (signal.aborted) return;
         setData(result);
         setError(null);
       } catch (err) {
+        if (signal.aborted) return;
         setError({
           title: "Error",
           description: err.message || "Failed to check address connection",
         });
       } finally {
-        setIsLoading(false);
+        if (!signal.aborted) setIsLoading(false);
       }
     };
 
@@ -111,6 +123,7 @@ export default function AddressPage({ address, initialLoad }) {
       fetchData();
       fetchSyncStatus();
     }
+    return () => controller.abort();
   }, [address, initialLoad]);
 
   if (isLoading) {
