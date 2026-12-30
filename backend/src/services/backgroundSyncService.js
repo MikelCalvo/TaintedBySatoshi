@@ -10,7 +10,7 @@ const {
   netMutations,
 } = require("./taintEngine");
 
-const SCHEMA_VERSION = 4;
+const { SCHEMA_VERSION } = dbService;
 
 function boundedPositiveInt(value, fallback, max) {
   const parsed = Number.parseInt(value, 10);
@@ -795,7 +795,7 @@ class BackgroundSyncService {
     if (progress.engine && progress.engine !== this.getStatus().config.engine) throw new Error("Different database engine");
     if (progress.schemaVersion !== SCHEMA_VERSION) {
       throw new Error(
-        `Incompatible database schema ${progress.schemaVersion}; expected ${SCHEMA_VERSION}. Wipe the taint database and rescan.`
+        `Incompatible database schema ${progress.schemaVersion}; expected ${SCHEMA_VERSION}. Preserve the existing store and rescan with an empty DB_PATH.`
       );
     }
     if (!progress.blockHash || !Number.isInteger(progress.lastBlock)) return;

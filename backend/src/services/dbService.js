@@ -20,6 +20,23 @@ function boundedBlockBytes(value) {
   return kilobytes * 1024;
 }
 
+const SCHEMA_VERSION = 4;
+
+// v1.1.0 and pre-schema scans stored a different set of keys. A previous
+// scan can have records but no checkpoint if it stopped partway through.
+const incompatibleStore = "Incompatible database schema. Preserve the existing store and rescan with an empty DB_PATH.";
+async function validateScanStore(db) {
+  const progress = await db.get("scan_progress");
+  if (progress !== undefined) {
+    if (progress?.schemaVersion !== SCHEMA_VERSION) throw new Error(incompatibleStore);
+    return;
+  }
+  for (const prefix of ["tainted", "tainted_out"]) {
+    const keys = await db.keys({ gte: `${prefix}:`, lt: `${prefix};`, limit: 1 }).all();
+    if (keys.length) throw new Error(incompatibleStore);
+  }
+}
+
 class DatabaseService {
   constructor(options = {}) {
     this.db = null;
@@ -49,6 +66,7 @@ class DatabaseService {
         }
       });
     this.logger = options.logger || defaultLogger;
+    this.validateStore = options.validateStore;
   }
 
   withWriteLock(work) {
@@ -58,13 +76,9 @@ class DatabaseService {
   }
 
   async init() {
-    if (this.db?.status === "open") {
-      return this.db;
-    }
-
-    if (this.opening) {
-      return this.opening;
-    }
+    // The native handle may already be open while schema checks are pending.
+    if (this.opening) return this.opening;
+    if (this.db?.status === "open") return this.db;
 
     this.opening = (async () => {
       this.ensureDirectory(this.dbPath);
@@ -72,6 +86,14 @@ class DatabaseService {
         this.db = this.createDatabase(this.dbPath, this.databaseOptions);
       }
       if (this.db.status !== "open") await this.db.open();
+      if (this.validateStore) {
+        try {
+          await this.validateStore(this.db);
+        } catch (error) {
+          await this.db.close();
+          throw error;
+        }
+      }
       this.logger.info(`Database initialized at: ${this.dbPath}`);
       return this.db;
     })();
@@ -146,11 +168,15 @@ function validateDirectory(dir) {
 }
 module.exports = new DatabaseService({
   dbPath,
+  validateStore: validateScanStore,
   ensureDirectory(dir) {
     // Filesystem checks belong inside the retryable single-flight open, not
     // at require() time. Check both before mkdir and before LevelDB recovery.
     const fs = require("node:fs");
     validateDirectory(dir);
+    if (!isolated && fs.lstatSync(path.join(dir, "scan_progress"), { throwIfNoEntry: false })) {
+      throw new Error(incompatibleStore);
+    }
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     validateDirectory(dir);
     if (isolated && !fs.readdirSync(dir).length) {
@@ -159,3 +185,4 @@ module.exports = new DatabaseService({
   },
 });
 module.exports.DatabaseService = DatabaseService;
+module.exports.SCHEMA_VERSION = SCHEMA_VERSION;
