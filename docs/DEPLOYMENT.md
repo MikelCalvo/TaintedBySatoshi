@@ -9,6 +9,10 @@ Guide for deploying TaintedBySatoshi in production using PM2.
 - Bitcoin Core node running with `txindex=1`
 - Configured `.env` files in both `backend/` and `frontend/`
 
+## Upgrade check
+
+Before changing processes, read the [storage and rollback checklist](RELEASE_1.2.0.md). Verify the intended filesystem is mounted and both data paths are correct. Keep any older database intact. If upgrading from the 1.1.0 tag or another incompatible store, select a new, empty `DB_PATH` outside it. A healthy default scanner already using schema 4 can keep its existing database. Do not start a second writer or share analytics storage between instances.
+
 ## Quick Deploy
 
 When upgrading from an older Node.js release, install and select the
@@ -37,9 +41,7 @@ pm2 start ecosystem.config.js
 pm2 save
 ```
 
-Keep the existing `.env` files and analytics paths in place. Schema version 4
-cannot resume a v3 historical database: stop the backend, wipe `DB_PATH`, then
-restart so the live UTXO scan begins at genesis. Do not delete analytics.
+Confirm that the durable checkpoint advances, the expected block hash matches Bitcoin Core, and address and wallet queries work before switching traffic. Keep analytics separate from the taint store. A 503 from readiness while catching up is not a failed health check.
 
 
 ## PM2 Commands

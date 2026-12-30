@@ -15,6 +15,10 @@ Explore Bitcoin addresses reached by outgoing payments from a set of addresses a
 - Privacy-respecting analytics (no cookies, anonymous data)
 - Background blockchain synchronization from genesis
 
+## Upgrading to 1.2.0
+
+Read the [release notes and storage checklist](docs/RELEASE_1.2.0.md) before starting the backend. The database from the 1.1.0 tag needs a fresh scan in a **different directory**. Existing default-scanner installations already on schema 4 can resume. The experimental window scanner is off by default.
+
 ## Quick Start
 
 ### Prerequisites
@@ -65,7 +69,7 @@ Access at http://localhost:3000
 
 ### Initialize Database
 
-The first backend start extracts ~22,000 Patoshi addresses if needed, then scans from genesis. Schema version 4 stores live tainted UTXOs (`u:txid:vout`) and one compact hop record per wallet (`a:address`). Keep incompatible databases intact. Use a separate empty path for a rescan. The [window scanner](docs/SYNC_V2.md) is opt-in and requires its own database.
+The first backend start extracts ~22,000 Patoshi addresses if needed, then scans from genesis. Schema version 4 stores live tainted UTXOs (`u:txid:vout`) and one compact hop record per wallet (`a:address`). Keep incompatible databases intact. Use a separate empty path for a rescan. The [window scanner](docs/WINDOW_SCANNER.md) is opt-in and requires its own database.
 
 ```bash
 cd backend

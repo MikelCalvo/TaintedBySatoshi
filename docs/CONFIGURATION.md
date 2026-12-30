@@ -23,14 +23,14 @@ Create `backend/.env` with these variables:
 | `BITCOIN_RPC_PORT` | RPC port | `8332` |
 | `BITCOIN_RPC_USER` | RPC username | *required* |
 | `BITCOIN_RPC_PASS` | RPC password | *required* |
-| `BITCOIN_RPC_TIMEOUT` | Request timeout (ms) | `60000` |
+| `BITCOIN_RPC_TIMEOUT` | Request timeout (ms; example file sets 60000) | `300000` |
 
 ### Database
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DB_PATH` | Legacy database path (set explicitly, outside the pilot) | `backend/data` |
-| `SYNC_ENGINE` | `legacy` or experimental [window-v2](SYNC_V2.md) | `legacy` |
+| `DB_PATH` | Default scanner database path (set explicitly, outside the pilot) | `backend/data` |
+| `SYNC_ENGINE` | `legacy` or experimental [window scanner](WINDOW_SCANNER.md) (`window-v2`) | `legacy` |
 | `TBS_V2_PATH` | Absolute dedicated path ending in `/window-v2`, required for the pilot | unset |
 
 The pilot binds to `127.0.0.1`, disables analytics and caps concurrent block fetches at four. It does not import the legacy database.
@@ -40,8 +40,8 @@ The pilot binds to `127.0.0.1`, disables analytics and caps concurrent block fet
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `MAX_DEGREE` | Max hop distance to persist (`0` = unlimited) | `0` |
-| `BATCH_SIZE` | Transactions per batch | `250` |
-| `BATCH_FLUSH_INTERVAL` | Batch write interval (ms) | `5000` |
+| `BATCH_SIZE` | Legacy setting; does not determine the checkpoint interval | `1000` |
+| `BATCH_FLUSH_INTERVAL` | Legacy setting; historical commits follow complete windows | `5000` |
 
 ### Background Sync
 

@@ -49,7 +49,7 @@ No periodic full rebuild is needed. New wallets and hop improvements become sear
 
 ## One-time backfill
 
-This section applies to the default legacy scanner. The [window pilot](SYNC_V2.md) creates and maintains its index atomically from the start. It withholds both address and wallet reads until the checkpoint has been validated.
+This section applies to the default legacy scanner. The [window pilot](WINDOW_SCANNER.md) creates and maintains its index atomically from the start. It withholds both address and wallet reads until the checkpoint has been validated.
 
 An existing database needs a one-time pass over its compact wallet records to populate the new index. The scan is bounded, resumable and runs alongside blockchain sync. It does not rescan Bitcoin blocks or delete the taint database.
 

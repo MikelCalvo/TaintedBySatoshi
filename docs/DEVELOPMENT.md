@@ -64,7 +64,7 @@ This:
 2. Scans each block for live tainted UTXOs and shortest wallet hops
 3. Deletes spent tainted outputs in the same commit as the checkpoint
 
-Schema version 4 cannot resume a v3 historical database. Wipe `DB_PATH` first.
+Keep older databases intact. Use a new empty `DB_PATH` for pre-schema-4 scans. See the [upgrade notes](RELEASE_1.2.0.md).
 
 ### Checking Node Connection
 

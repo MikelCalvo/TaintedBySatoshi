@@ -1,6 +1,6 @@
-# Window sync pilot
+# Experimental window scanner
 
-`legacy` remains the default. `window-v2` is an isolated experiment, not an in-place migration. Do not copy a live LevelDB or point the pilot at the existing store. The engines share schema number 4, not a compatible set of records.
+`legacy` remains the default. `window-v2` is a storage and configuration identifier, not the application version. This is an isolated experiment, not an in-place migration. Do not copy a live LevelDB or point the pilot at the existing store. The engines share schema number 4, not a compatible set of records.
 
 ## What the scanner counts
 

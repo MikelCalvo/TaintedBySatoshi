@@ -370,4 +370,3 @@ test("lazy hop prefix seek does not skip a later matching address in the same oc
     assert.deepEqual(found.map((wallet) => wallet.address), ["zzlaterMatch", "zznextHop"]);
   });
 });
-
