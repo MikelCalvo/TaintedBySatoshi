@@ -135,17 +135,27 @@ class DatabaseService {
   }
 }
 
-const { selectDatabase } = require("./windowSync");
-const dbPath = selectDatabase(process.env);
+const { configuredDatabase, selectDatabase } = require("./windowSync");
+const dbPath = configuredDatabase(process.env);
 const isolated = process.env.SYNC_ENGINE === "window-v2";
-module.exports = new DatabaseService({ dbPath, ...(isolated && {
+function validateDirectory(dir) {
+  // Legacy consumers can supply a path on the service. Check the actual
+  // directory that will be opened, not just the original default.
+  const env = isolated ? process.env : { DB_PATH: dir };
+  if (selectDatabase(env) !== dir) throw new Error("Database path changed");
+}
+module.exports = new DatabaseService({
+  dbPath,
   ensureDirectory(dir) {
+    // Filesystem checks belong inside the retryable single-flight open, not
+    // at require() time. Check both before mkdir and before LevelDB recovery.
     const fs = require("node:fs");
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (selectDatabase(process.env) !== dir) throw new Error("Database path changed");
-    if (!fs.readdirSync(dir).length) {
+    validateDirectory(dir);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    validateDirectory(dir);
+    if (isolated && !fs.readdirSync(dir).length) {
       fs.writeFileSync(path.join(dir, "TBS-V2"), "window-v2\n", { flag: "wx", mode: 0o600 });
     }
   },
-}) });
+});
 module.exports.DatabaseService = DatabaseService;

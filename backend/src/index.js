@@ -150,7 +150,7 @@ app.get("/api/health", (req, res) => {
 // Readiness includes database and background-sync initialization.
 app.get("/api/readiness", (req, res) => {
   const status = backgroundSyncService.getStatus();
-  const ready = backgroundSyncService.isReady();
+  const ready = backgroundSyncService.isReady() && (!pilot || pilotReadable());
   res.status(ready ? 200 : 503).json({
     status: ready ? "ready" : "not_ready",
     phase: status.phase,
@@ -389,7 +389,7 @@ let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  cancelStartup?.();
+  const startupDone = cancelStartup?.();
   logger.info(`Received ${signal}, shutting down gracefully`);
   backgroundSyncService.requestStop();
 
@@ -398,8 +398,12 @@ async function shutdown(signal) {
       logger.error("HTTP server shutdown failed", { error: closeError.message });
     }
     try {
-      await walletIndexService.stop();
-      await backgroundSyncService.stop();
+      await startupDone;
+      try {
+        await walletIndexService.stop();
+      } finally {
+        await backgroundSyncService.stop();
+      }
       await analyticsService.stop?.();
       process.exit(closeError ? 1 : 0);
     } catch (error) {

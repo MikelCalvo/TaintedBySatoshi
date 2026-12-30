@@ -40,6 +40,7 @@ class BackgroundSyncService {
     this.lastError = null;
     this.currentBlock = null;
     this.activeSync = null;
+    this.stopRequested = false;
     this.committedBlocks = [];
     this.blockMetrics = [];
     this.windowMetrics = null;
@@ -153,16 +154,19 @@ class BackgroundSyncService {
 
     this.starting = (async () => {
       this.stopping = null;
+      this.stopRequested = false;
       this.isRunning = true;
       this.phase = "initializing";
       this.logger.info("Background sync service initializing...");
 
       try {
         await this.bitcoinRPC.initialize();
+        if (this.stopRequested) return;
         const initialize = this.ensureInitializedOverride
           ? this.ensureInitializedOverride
           : () => this.ensureInitialized();
         await initialize();
+        if (this.stopRequested) return;
         this.dbReady = true;
         this.phase = "ready";
       } catch (error) {
@@ -320,12 +324,6 @@ class BackgroundSyncService {
         __dirname,
         "../../data/satoshiAddresses.js"
       );
-      const DB_PATH = this.dbService.dbPath || path.join(__dirname, "../../data");
-
-      if (!fs.existsSync(DB_PATH)) {
-        fs.mkdirSync(DB_PATH, { recursive: true });
-      }
-
       if (!fs.existsSync(satoshiAddressesPath)) {
         this.logger.info("[Init] Patoshi addresses not found, extracting before sync...");
         const { extractPatoshiAddresses } = require("../scripts/extractPatoshiAddresses");
@@ -361,6 +359,7 @@ class BackgroundSyncService {
   }
 
   requestStop() {
+    this.stopRequested = true;
     this.isRunning = false;
     if (this.syncInterval) {
       clearTimeout(this.syncInterval);
@@ -375,16 +374,18 @@ class BackgroundSyncService {
     }
 
     this.stopping = (async () => {
-      if (this.activeSync) {
-        await this.activeSync;
+      try {
+        // Startup and the scan cycle already report their own failures. Drain
+        // both before closing, even when a pending RPC or window rejects.
+        await Promise.allSettled([this.starting, this.activeSync]);
+        await this.flushBatch();
+      } finally {
+        await this.dbService.close?.();
+        this.batchIsValid = false;
+        this.mainDb = null;
+        this.dbReady = false;
+        this.phase = "stopped";
       }
-
-      await this.flushBatch();
-      await this.dbService.close?.();
-      this.batchIsValid = false;
-      this.mainDb = null;
-      this.dbReady = false;
-      this.phase = "stopped";
 
       this.logger.info("Background sync service stopped");
     })();
@@ -393,7 +394,7 @@ class BackgroundSyncService {
   }
 
   async checkAndSync() {
-    if (this.isSyncing) {
+    if (this.stopRequested || this.isSyncing) {
       return;
     }
 
@@ -402,11 +403,22 @@ class BackgroundSyncService {
       return;
     }
 
+    this.isSyncing = true;
+    this.activeSync = this.runCycle();
     try {
-      this.isSyncing = true;
+      await this.activeSync;
+    } finally {
+      this.activeSync = null;
+      this.isSyncing = false;
+    }
+  }
+
+  async runCycle() {
+    try {
       this.phase = "syncing";
 
       const blockchainInfo = await this.bitcoinRPC.getBlockchainInfo();
+      if (this.stopRequested) return;
       this.validateTip?.(blockchainInfo);
       this.currentHeight = blockchainInfo.blocks;
 
@@ -453,8 +465,8 @@ class BackgroundSyncService {
           `[Background Sync] Processing chunk: blocks ${startBlock}-${endBlock} (${remainingBlocks.toLocaleString()} remaining)`
         );
 
-        this.activeSync = this.syncNewBlocks(startBlock, endBlock, scanDb);
-        await this.activeSync;
+        if (this.stopRequested) return;
+        await this.syncNewBlocks(startBlock, endBlock, scanDb);
       } else {
         this.lastError = null;
         this.syncStats.lastSyncTime = new Date().toISOString();
@@ -469,8 +481,6 @@ class BackgroundSyncService {
         timestamp: Date.now(),
       };
     } finally {
-      this.activeSync = null;
-      this.isSyncing = false;
       if (this.phase === "syncing") this.phase = "ready";
     }
   }

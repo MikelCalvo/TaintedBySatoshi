@@ -14,18 +14,25 @@ const bip30 = new Map([
 
 // The opt-in engine always uses a dedicated leaf. Refuse aliases, including
 // symlinks to the active tree, before opening LevelDB (opening can recover WAL).
+function configuredDatabase(env) {
+  const path = require('node:path');
+  if (!env.SYNC_ENGINE || env.SYNC_ENGINE === 'legacy') return env.DB_PATH || path.resolve(__dirname, '../../data');
+  if (env.SYNC_ENGINE !== ENGINE) throw new Error('Unknown sync engine');
+  if (!env.TBS_V2_PATH || !path.isAbsolute(env.TBS_V2_PATH)) throw new Error('Absolute TBS_V2_PATH required');
+  return path.resolve(env.TBS_V2_PATH);
+}
+
 function selectDatabase(env) {
   const path = require('node:path');
   const fs = require('node:fs');
-  const legacy = env.DB_PATH || path.resolve(__dirname, '../../data');
-  if (!env.SYNC_ENGINE || env.SYNC_ENGINE === 'legacy') {
-    if (fs.existsSync(path.join(legacy, 'TBS-V2'))) throw new Error('Different database engine: window-v2');
-    return legacy;
+  const root = configuredDatabase(env);
+  if (env.SYNC_ENGINE !== ENGINE) {
+    if (fs.lstatSync(path.join(root, 'TBS-V2'), { throwIfNoEntry: false })) {
+      throw new Error('Different database engine: window-v2');
+    }
+    return root;
   }
-  if (env.SYNC_ENGINE !== ENGINE) throw new Error('Unknown sync engine');
-  const target = env.TBS_V2_PATH;
-  if (!target || !path.isAbsolute(target)) throw new Error('Absolute TBS_V2_PATH required');
-  const root = path.resolve(target);
+  const legacy = env.DB_PATH || path.resolve(__dirname, '../../data');
   function canonical(p) {
     try { return fs.realpathSync(p); }
     catch (e) {
@@ -43,7 +50,7 @@ function selectDatabase(env) {
   if (path.basename(root) !== ENGINE || canonical(root) !== root || overlaps) {
     throw new Error('Expected isolated window-v2 database');
   }
-  if (fs.existsSync(root) && fs.readdirSync(root).length) {
+  if (fs.lstatSync(root, { throwIfNoEntry: false }) && fs.readdirSync(root).length) {
     const file = path.join(root, 'TBS-V2');
     const st = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!st?.isFile() || st.size !== 10 || fs.readFileSync(file, 'utf8') !== 'window-v2\n') {
@@ -432,4 +439,4 @@ function windowScanner(Base, schemaVersion) {
   };
 }
 
-module.exports = { windowScanner, projectBlock, selectDatabase };
+module.exports = { windowScanner, projectBlock, configuredDatabase, selectDatabase };

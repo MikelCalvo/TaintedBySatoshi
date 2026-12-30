@@ -136,7 +136,9 @@ class BitcoinRPC {
       );
 
       if (response.data.error) {
-        throw new Error(`RPC Error: ${response.data.error.message}`);
+        throw Object.assign(new Error(`RPC Error: ${response.data.error.message}`), {
+          rpcCode: response.data.error.code,
+        });
       }
 
       const info = response.data.result;
