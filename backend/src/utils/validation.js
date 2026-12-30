@@ -56,7 +56,7 @@ function sanitizeInput(input) {
 
 /**
  * Validates and sanitizes a Bitcoin address
- * Returns the sanitized address if valid, null otherwise
+ * Returns the canonical Core lookup key if valid, null otherwise
  */
 function validateAndSanitizeAddress(address) {
   const sanitized = sanitizeInput(address);
@@ -65,7 +65,9 @@ function validateAndSanitizeAddress(address) {
     return null;
   }
 
-  return sanitized;
+  // Validate first: mixed-case witnesses are invalid. Do not fold Base58
+  // keys or wallet search prefixes, which are deliberately case-sensitive.
+  return sanitized.startsWith("BC1") ? sanitized.toLowerCase() : sanitized;
 }
 
 const MAX_ADDRESS_PREFIX_LENGTH = 90;

@@ -130,3 +130,17 @@ test("v1 hop cursors stay compatible and v2 bucket boundaries stay in scope", ()
     cursor: encodeWalletCursor(base, "h:0000000000000002:zzzz", { version: 2 }),
   });
 });
+
+test('canonicalizes only valid uniform-case Bech32 and Bech32m, not Base58 or prefixes', () => {
+  const taproot = require('bitcoinjs-lib').address.toBech32(new Uint8Array(32).fill(17), 1, 'bc');
+  for (const address of [BECH32_ADDRESS, taproot]) {
+    assert.equal(validateAndSanitizeAddress(' ' + address.toUpperCase() + ' '), address);
+    assert.equal(validateAndSanitizeAddress(address), address);
+    assert.equal(validateAndSanitizeAddress('BC' + address.slice(2)), null);
+  }
+  for (const address of [GENESIS_ADDRESS, P2SH_ADDRESS]) {
+    assert.equal(validateAndSanitizeAddress(address), address);
+    assert.equal(validateAndSanitizeAddress(address.toLowerCase()), null);
+  }
+  assert.equal(parseWalletListQuery({ q: 'BC1Q' }).q, 'BC1Q');
+});

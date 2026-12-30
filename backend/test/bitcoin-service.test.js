@@ -316,3 +316,29 @@ test("unknown addresses are reported as unconnected", async () => {
     dbService.init = originalInit;
   }
 });
+
+test('uppercase witness lookups use the indexed output and verify the same spend', async t => {
+  const { address } = require('bitcoinjs-lib');
+  const { validateAndSanitizeAddress } = require('../src/utils/validation');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tbs-witness-'));
+  const db = new Level(dir, { valueEncoding: 'json' });
+  t.after(async () => { await db.close(); await rm(dir, { recursive: true, force: true }); });
+  t.mock.method(dbService, 'init', async () => db);
+  for (const [version, len] of [[0, 20], [1, 32]]) {
+    const recipient = address.toBech32(new Uint8Array(len).fill(17), version, 'bc');
+    const txid = 'payment-' + version;
+    await db.put('a:' + recipient, { t: txid, n: 1, o: 'seed', v: 0, d: 1 });
+    const rpc = {
+      async call(method, [id]) {
+        return { txid: id, confirmations: 2, vin: [{ txid: 'coin', vout: 0 }],
+          vout: [{ n: 0, value: 1, scriptPubKey: { address: id === txid ? recipient : 'seed' } }] };
+      },
+      getAddressFromScript(s) { return s.address; },
+    };
+    const lookup = value => checkAddressConnection(validateAndSanitizeAddress(value), { rpc });
+    const lower = await lookup(recipient);
+    assert.equal(lower.degree, 1); assert.equal(lower.pathStatus, 'verified');
+    assert.deepEqual(await lookup(recipient.toUpperCase()), lower);
+    assert.equal(validateAndSanitizeAddress('BC' + recipient.slice(2)), null);
+  }
+});

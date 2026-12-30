@@ -77,7 +77,7 @@ async function checkAddressConnection(address, options = {}) {
         degree: 0,
         hops: 0,
         origin: address,
-        note: SATOSHI_NOTES[address] || "Known Satoshi address",
+        note: SATOSHI_NOTES[address] || "Included in the tracked seed set",
         connectionPath: [],
         transactions: [],
       };

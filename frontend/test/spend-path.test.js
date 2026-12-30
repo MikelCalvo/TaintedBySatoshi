@@ -15,3 +15,10 @@ test('the address result and request lifetime belong to one route', () => {
   assert.match(page, /<AddressResult key=\{address\}/);
   assert.match(page, /return \(\) => controller\.abort\(\)/);
 });
+
+test('address copy distinguishes tracked seeds and scanned history from ownership', () => {
+  assert.match(page, /Tracked seed address/);
+  assert.match(page, /not proof of ownership/);
+  assert.match(page, /No connection found in the blocks scanned so far/);
+  assert.doesNotMatch(page, /Nakamoto&apos;s known addresses/);
+});

@@ -328,3 +328,41 @@ test('caught-up v2 clears a previous RPC failure without replaying transactions'
   rpc.getBlockchainInfo = healthy;
   await s.checkAndSync(); assert.equal(s.lastError, null); assert.equal(calls.length, before);
 });
+
+test('native open retry reaches a committed pilot window and a queryable hop index', async t => {
+  const { startWithRetry } = require('../src/services/startupRetry');
+  const { WalletIndexService } = require('../src/services/walletIndexService');
+  const { store, create } = await harness(t);
+  await store.close();
+  const createDb = store.createDatabase;
+  let opens = 0;
+  store.createDatabase = (...args) => {
+    if (++opens !== 1) return createDb(...args);
+    const cause = Object.assign(new Error('stale handle'), { code: 'LEVEL_IO_ERROR' });
+    return { status: 'opening', async open() {
+      throw Object.assign(new Error('Database failed to open', { cause }), { code: 'LEVEL_DATABASE_NOT_OPEN' });
+    } };
+  };
+  const scanner = create();
+  const index = new WalletIndexService({ dbService: store, logger });
+  // Accelerate the single scheduled retry without changing LevelDB timers.
+  const original = global.setTimeout;
+  t.mock.method(global, 'setTimeout', (fn, ms, ...args) => original(fn, ms === 30000 ? 1 : ms, ...args));
+  const { promise, resolve } = Promise.withResolvers();
+  const stop = startWithRetry(async () => {
+    const db = await store.init();
+    await scanner.ensureSeedWallets(db);
+    await scanner.checkAndSync();
+    resolve(await index.restoreCompleted());
+  }, logger);
+  const timeout = original(() => resolve(false), 2000);
+  try {
+    assert.equal(await promise, true);
+    assert.equal(opens, 2);
+    const db = await store.init();
+    assert.equal((await db.get('scan_progress')).lastBlock, 3);
+    assert.equal(index.isReady(), true);
+    assert.equal((await db.get('a:C')).d, 3);
+    assert.equal(await db.get(hop('C', 3)), 1);
+  } finally { clearTimeout(timeout); await stop(); }
+});

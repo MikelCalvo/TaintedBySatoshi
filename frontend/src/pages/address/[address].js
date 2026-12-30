@@ -36,10 +36,9 @@ export async function getServerSideProps({ params }) {
 }
 
 const getDegreeDescription = (degree) => {
-  if (degree === 0) return "This is Satoshi's wallet";
+  if (degree === 0) return "Tracked seed address";
   if (degree === 1) return "1 hop from a tracked address";
-  if (degree === 2) return "2 hops away from Satoshi";
-  return `${degree} hops away from Satoshi`;
+  return `${degree} hops from a tracked address`;
 };
 
 export default function AddressPage({ address, initialLoad }) {
@@ -145,7 +144,7 @@ function AddressResult({ address, initialLoad }) {
         <Paper sx={{ p: 4, textAlign: "center" }}>
           <CircularProgress size={40} sx={{ mb: 2 }} />
           <Typography>
-            Checking address connection to Satoshi&apos;s wallets...
+            Checking the scanned blocks for a connection...
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
             This may take a moment
@@ -178,7 +177,7 @@ function AddressResult({ address, initialLoad }) {
     <>
       <SEO
         title={address}
-        description={`Hop count and connection path from Satoshi to Bitcoin address ${address}.`}
+        description={`Hop count and connection path from a tracked seed to Bitcoin address ${address}.`}
         path={`/address/${address}`}
       />
 
@@ -244,7 +243,7 @@ function AddressResult({ address, initialLoad }) {
                   <>
                     <Box sx={{ textAlign: "center" }}>
                       <Chip
-                        label="Satoshi's Wallet"
+                        label="Tracked seed address"
                         color="primary"
                         sx={{
                           px: 3,
@@ -261,7 +260,7 @@ function AddressResult({ address, initialLoad }) {
                           fontWeight: 700,
                         }}
                       >
-                        This is one of Satoshi Nakamoto&apos;s known addresses
+                        This address is a starting point for the scan, not proof of ownership.
                       </Typography>
                       {data.note && (
                         <Typography
@@ -287,7 +286,7 @@ function AddressResult({ address, initialLoad }) {
                       {data.isConnected ? (
                         <>
                           <Chip
-                            label="Connected to Satoshi"
+                            label="Connected to a tracked seed"
                             color="success"
                             sx={{
                               px: 3,
@@ -308,16 +307,9 @@ function AddressResult({ address, initialLoad }) {
                           </Typography>
                         </>
                       ) : (
-                        <Chip
-                          label="No connection to Satoshi found"
-                          color="error"
-                          sx={{
-                            px: 3,
-                            py: 2.5,
-                            fontSize: "1.1rem",
-                            fontWeight: 600,
-                          }}
-                        />
+                        <Typography variant="h6">
+                          No connection found in the blocks scanned so far
+                        </Typography>
                       )}
                     </Box>
 
